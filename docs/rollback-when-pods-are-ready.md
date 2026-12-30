@@ -15,12 +15,28 @@ kubectl --context CONTEXT -n NAMESPACE rollout history deployment/APP
 kubectl --context CONTEXT -n NAMESPACE get pods -l app=APP \
   -o custom-columns='POD:.metadata.name,HASH:.metadata.labels.pod-template-hash,CONTAINER_READY:.status.containerStatuses[*].ready'
 kubectl --context CONTEXT -n NAMESPACE get endpointslices \
-  -l kubernetes.io/service-name=SERVICE
+  -l kubernetes.io/service-name=SERVICE \
+  -o custom-columns='SLICE:.metadata.name,PODS:.endpoints[*].targetRef.name,READY:.endpoints[*].conditions.ready'
 ```
 
 Use the Deployment's actual label selector if it differs from `app=APP`. Match the EndpointSlice targets to Pods and compare this view with ingress or load-balancer telemetry. Readiness can make a Pod eligible for Service traffic even when a path outside the probe fails. [Kubernetes probes documentation](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 
 For repeatable evidence, use the repository's [read-only collector](../USAGE.md). Store any captured deployment configuration and logs in your restricted release record.
+
+## Trace one failed request back to a revision
+
+Suppose a trace records Pod `checkout-d9-b` for request T17. The Pod list shows hash `d9`, and the Service has a ready endpoint for that Pod. The hash identifies a Pod template. To relate it to rollout history, inspect the ReplicaSet that owns the Pod.
+
+```sh
+kubectl --context CONTEXT -n NAMESPACE get pod checkout-d9-b \
+  -o custom-columns='OWNER:.metadata.ownerReferences[*].name,KIND:.metadata.ownerReferences[*].kind'
+kubectl --context CONTEXT -n NAMESPACE get rs checkout-d9 \
+  -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}{"\n"}'
+```
+
+Replace both sample names. Use the ReplicaSet returned by the first command and verify it belongs to the intended Deployment. In this example the second command prints `43`. Compare the trace time and image digest against the release record. If the Pod has gone or the ReplicaSet was reused, use metadata captured at request time. Current routing alone cannot reconstruct past traffic.
+
+The [collector](../USAGE.md) uses the current kubectl context and assumes `app=DEPLOYMENT`. Review each command's exit code in the report. An empty list or a failed read leaves a gap.
 
 ## Choose hold, rollback, or repair
 
@@ -38,5 +54,7 @@ Confirm compatibility for database migrations, feature flags, configuration and 
 During a hypothetical checkout rollout, revision 42 succeeds on 50 of 50 synthetic checkout requests. Revision 43 serves only 21 of 30, although every Pod is Ready. Traces show the failures are confined to the new image. Both revisions can read the current database, the rollout has not enabled the new queue payload, and the previous image is still available.
 
 The release owner records these observations, stops the rollout through the release controller, and restores revision 42. After the transition, the team verifies that new requests go to the restored revision, tracks any in-flight connections, and repeats checkout all the way to confirmation. Only then does it mark the customer path recovered. The counts describe a small exercise sample and are not thresholds for another service.
+
+Before testing a replacement Pod, [check whether the previous image will load the new configuration](old-image-new-configmap.md).
 
 Record the trigger, approved target, compatibility decision, traffic after reversal, and customer result in the [rollback evidence record](../rollback-evidence-template.md). Use the [repository checklist](../checklist.md) for execution and the [SteadyOps rollback guide](https://steadyops.best/articles/kubernetes-rollback-checklist-for-production-deployments/) for other rollout controllers.

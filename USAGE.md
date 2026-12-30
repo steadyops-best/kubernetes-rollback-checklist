@@ -6,11 +6,13 @@ It is deliberately read-only. The command set contains no `rollout undo`, `pause
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11+ (the collector uses [datetime.UTC](https://docs.python.org/3/library/datetime.html#datetime.UTC))
 - `kubectl` configured for the intended cluster
 - read access to Deployments, Pods, Endpoints, and Events in the namespace
 
 ## Run
+
+Confirm `kubectl config current-context` first. The collector uses that context for every command. It expects the Pod label `app` to equal the Deployment name. If your selector differs, collect the missing Pods separately. Keep the report private because it includes Deployment YAML and namespace events.
 
 ```bash
 python tools/k8s_rollback_snapshot.py \
